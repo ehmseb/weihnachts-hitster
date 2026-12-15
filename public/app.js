@@ -75,6 +75,11 @@ function scoreboard(game) {
 }
 function spotifyUrl(t) { return t.url; }
 function validSpotify(url) { return /^https:\/\/open\.spotify\.com\/(intl-[\w-]+\/)?track\/[A-Za-z0-9]{22}\/?$/.test(url); }
+function songMarks(song) {
+  const title = song.title.toLocaleLowerCase('de').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' und ').replace(/[^a-z0-9]+/g, ' ').trim();
+  return ['title:' + title, 'url:' + song.url];
+}
+function chosenSongs() { return songs.filter(song => song.enabled !== false).map(({ title, artist, year, url }) => ({ title, artist, year, url })); }
 function editSong(index) {
   const previous = songs[index];
   const title = prompt('Songtitel:', previous?.title || ''); if (title === null) return;
@@ -114,7 +119,7 @@ function login() {
 function hostSetup() {
   app.replaceChildren(); app.append(heading('Lehrperson · Vorbereitung', 'Weihnachts-Hitster starten'));
   const grid = h('div', 'cols'), listPanel = h('section', 'panel'), side = h('aside', 'panel');
-  append(listPanel, h('h2', null, 'Songauswahl'), h('p', 'muted small', '30 Songs sind vorbereitet. Du kannst Titel abwählen und eigene ergänzen. Die Reihenfolge wird beim Start gemischt.'));
+  append(listPanel, h('h2', null, 'Songauswahl'), h('p', 'muted small', '40 Songs sind vorbereitet. Du kannst Titel abwählen und eigene ergänzen. Die Reihenfolge wird beim Start gemischt.'));
   const list = h('div', 'track-list');
   songs.forEach((song, i) => {
     const row = h('div', 'track'), check = h('input'), name = h('span', null, `${song.title} · ${song.artist} · ${song.year}`);
@@ -127,11 +132,11 @@ function hostSetup() {
   side.append(button('Neue Spielrunde eröffnen →', 'primary', async () => {
     const chosen = songs.filter(song => song.enabled !== false);
     if (!chosen.length) return err(Error('Bitte mindestens einen Song auswählen.'));
-    await hostAction('create', { songs: chosen.map(({ title, artist, year, url }) => ({ title, artist, year, url })) });
+    await hostAction('create', { songs: chosenSongs() });
   })); append(grid, listPanel, side); app.append(grid);
 }
 function hostLobby(game) {
-  app.replaceChildren(); app.append(heading('Beitritt · ' + game.room, 'Teams anmelden'));
+  app.replaceChildren(); app.append(heading(`Spielrunde ${game.roundNumber} · Beitritt · ${game.room}`, 'Teams anmelden'));
   const grid = h('div', 'cols'), join = h('section', 'panel split'), side = h('aside', 'panel');
   const frame = h('div', 'qr-frame'), canvas = h('canvas'); canvas.setAttribute('aria-label', 'Beitritts-QR-Code für die Teams'); frame.append(canvas);
   const info = h('div'); append(info, h('h2', null, 'QR-Code scannen'), h('p', null, 'Ein Handy pro Team. Gruppennamen wählen und auf die erste Runde warten.'), h('p', 'code', game.room), h('p', 'hint', joinUrl(game.room)), h('p', 'muted small', 'Dieser QR-Code ist für die Teams. Der Spotify-QR-Code erscheint erst während der Runde.'));
@@ -184,7 +189,7 @@ function hostReview(game) {
   })))); return panel;
 }
 function hostPlaying(game) {
-  app.replaceChildren(); app.append(heading(`Runde ${game.index + 1} von ${game.total} · Ziel: 10 Punkte`, game.phase === 'review' ? 'Song aufgedeckt' : 'Song anhören und raten'));
+  app.replaceChildren(); app.append(heading(`Spielrunde ${game.roundNumber} · Song ${game.index + 1} von ${game.total} · Ziel: 10 Punkte`, game.phase === 'review' ? 'Song aufgedeckt' : 'Song anhören und raten'));
   const grid = h('div', 'cols'), stage = h('section', 'panel'), side = scoreboard(game);
   if (game.phase === 'playing') {
     const row = h('div', 'split'), frame = h('div', 'qr-frame'), canvas = h('canvas');
@@ -207,12 +212,22 @@ function hostPlaying(game) {
 }
 function hostFinished(game) {
   app.replaceChildren(); const winners = game.teams.filter(team => team.points >= 10);
-  append(app, heading('Spiel beendet', winners.length ? winners.map(team => team.name).join(' & ') + ' gewinnt!' : 'Alle Songs gespielt'));
+  append(app, heading(`Spielrunde ${game.roundNumber} beendet`, winners.length ? winners.map(team => team.name).join(' & ') + ' gewinnt!' : 'Alle Songs gespielt'));
+  const used = new Set(game.playedSongMarks);
+  const available = chosenSongs().filter(song => !songMarks(song).some(mark => used.has(mark))).length;
   const panel = h('section', 'panel');
-  append(panel, h('div', 'winner', winners.length ? '10 Punkte erreicht!' : 'Der Songstapel ist leer.'), h('p', 'muted', 'Die fertige Zeitleiste und der Punktestand stehen unten.'));
-  panel.append(append(h('div', 'buttons'), button('Neue Spielrunde eröffnen', 'primary', () => {
-    if (confirm('Neue Runde eröffnen? Der bisherige Punktestand wird ersetzt.')) hostAction('create', { songs: songs.filter(song => song.enabled !== false).map(({ title, artist, year, url }) => ({ title, artist, year, url })) });
-  }), button('Letzte Aktion zurück', 'soft', () => hostAction('undo'))));
+  append(panel, h('div', 'winner', winners.length ? '10 Punkte erreicht!' : 'Der Songstapel ist leer.'),
+    h('p', 'muted', `Noch ${available} ungespielte Songs verfügbar. Die nächste Spielrunde erhält neue Teams, einen neuen Punktestand und eine neue Zeitleiste.`));
+  const controls = h('div', 'buttons');
+  if (available) controls.append(button(`Spielrunde ${game.roundNumber + 1} eröffnen`, 'primary', () => {
+    if (confirm(`Neue Spielrunde mit ${available} ungespielten Songs eröffnen?`)) hostAction('create', { songs: chosenSongs() });
+  }));
+  else controls.append(button('Neue Serie mit allen Songs starten', 'soft', () => {
+    if (confirm('Alle Songs sind aufgebraucht. Neue Serie starten und bereits gespielte Songs wieder zulassen?'))
+      hostAction('create', { songs: chosenSongs(), resetPlayed: true });
+  }));
+  controls.append(button('Letzte Aktion zurück', 'soft', () => hostAction('undo')));
+  panel.append(controls);
   app.append(panel, append(h('div', 'cols'), timeline(game), scoreboard(game)));
 }
 function renderHost() {
@@ -241,7 +256,7 @@ function teamForm(game) {
   const round = game.room + ':' + game.index;
   if (formRound !== round) { formRound = round; formDraft = { year: '', slot: '', title: '', artist: '', ...game.ownSubmission }; }
   const first = game.timeline.length === 0, box = h('section', 'panel center');
-  append(box, heading(`Runde ${game.index + 1} · ${game.joined.name}`, first ? 'Welches Erscheinungsjahr?' : 'Wo liegt der neue Song?'));
+  append(box, heading(`Spielrunde ${game.roundNumber} · Song ${game.index + 1} · ${game.joined.name}`, first ? 'Welches Erscheinungsjahr?' : 'Wo liegt der neue Song?'));
   if (first) {
     const year = field('number', 'z. B. 1984', formDraft.year ?? ''); year.min = '1900'; year.max = '2100';
     year.oninput = () => { formDraft.year = year.value; }; box.append(label('Jahr', year));

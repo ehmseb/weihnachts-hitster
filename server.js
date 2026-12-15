@@ -53,6 +53,15 @@ function nameRight(guess, expected) {
   return !!a && (a === b || (a.length >= 4 && b.split(' und ').includes(a)));
 }
 function currentSong() { return game.songs[game.index]; }
+function songMarks(song) { return ['title:' + normalize(song.title), 'url:' + song.url]; }
+function playedMarks() {
+  const marks = new Set(game?.usedSongMarks || []);
+  for (const song of game?.songs.slice(0, game.index) || []) for (const mark of songMarks(song)) marks.add(mark);
+  // Auch ein gerade laufender Song wurde den Teams bereits gezeigt.
+  if (['playing', 'review'].includes(game?.phase) && currentSong())
+    for (const mark of songMarks(currentSong())) marks.add(mark);
+  return [...marks];
+}
 function sortedHistory() { return [...game.history].sort((a, b) => a.year - b.year); }
 function correctSlot(song) { return sortedHistory().filter(item => item.year <= song.year).length; }
 function scoreSuggestion(team, song) {
@@ -66,7 +75,7 @@ function scoreSuggestion(team, song) {
 function publicState(team) {
   if (!game) return null;
   return {
-    room: game.code, phase: game.phase, goal: 10, index: game.index,
+    room: game.code, phase: game.phase, goal: 10, roundNumber: game.roundNumber || 1, index: game.index,
     total: game.songs.length, timeline: sortedHistory().map(({ title, artist, year }) => ({ title, artist, year })),
     teams: game.teams.map(({ id, name, points, tokens }) => ({ id, name, points, tokens, submitted: !!game.submissions[id] })),
     joined: team ? { id: team.id, name: team.name } : null,
@@ -83,6 +92,7 @@ function hostState() {
     suggestion: scoreSuggestion(team, currentSong())
   })) : [];
   result.canUndo = game.past.length > 0;
+  result.playedSongMarks = playedMarks();
   return { game: result };
 }
 function snapshot() {
@@ -148,9 +158,13 @@ async function handler(req, res) {
       const cleaned = songs.map(song => ({ title: clean(song.title), artist: clean(song.artist), year: Number(song.year), url: clean(song.url, 200) }));
       if (cleaned.some(song => !song.title || !song.artist || !Number.isInteger(song.year) || song.year < 1900 || song.year > 2100 || !/^https:\/\/open\.spotify\.com\/(intl-[\w-]+\/)?track\/[A-Za-z0-9]{22}\/?$/.test(song.url))) fail(400, 'Eine Songkarte hat ungültige Angaben oder einen ungültigen Spotify-Link.');
       if (new Set(cleaned.map(song => song.year)).size !== cleaned.length) fail(400, 'Für dieses Zeitleisten-Spiel müssen alle ausgewählten Songs verschiedene Erscheinungsjahre haben.');
-      // Nur eine aktive Spielrunde je Dienst. Eine neue Runde ersetzt die alte.
+      const alreadyPlayed = new Set(body.resetPlayed === true ? [] : playedMarks());
+      const available = cleaned.filter(song => !songMarks(song).some(mark => alreadyPlayed.has(mark)));
+      if (!available.length) fail(409, 'Keine neuen Songs mehr übrig. Starte ausdrücklich eine neue Serie oder ergänze neue Titel.');
+      // Nur eine aktive Spielrunde je Dienst. Der Vorrat gespielter Songs bleibt erhalten.
       const code = crypto.randomBytes(5).toString('hex').toUpperCase();
-      game = { code, phase: 'lobby', songs: cleaned, index: 0, teams: [], submissions: {}, history: [], past: [] };
+      game = { code, phase: 'lobby', roundNumber: body.resetPlayed === true ? 1 : (game?.roundNumber || 0) + 1,
+        usedSongMarks: [...alreadyPlayed], songs: available, index: 0, teams: [], submissions: {}, history: [], past: [] };
       // Fisher-Yates für eine gleichmässige Zufallsreihenfolge.
       for (let i = game.songs.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [game.songs[i], game.songs[j]] = [game.songs[j], game.songs[i]]; }
       persist(); return send(res, 201, hostState());

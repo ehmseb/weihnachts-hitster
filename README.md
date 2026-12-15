@@ -1,16 +1,16 @@
 # Weihnachts-Hitster online
 
-Ein Spiel für eine Schulklasse: Die Lehrperson steuert die Beamer-Ansicht; ein Handy pro Team beantwortet die Musikfragen. Die 30 Weihnachtslieder sind vorbereitet. Ein Team gewinnt mit **10 Punkten**.
+Ein Spiel für eine Schulklasse: Die Lehrperson steuert die Beamer-Ansicht; ein Handy pro Team beantwortet die Musikfragen. **40 Weihnachtslieder** sind vorbereitet. Eine Spielrunde endet, sobald ein Team **10 Punkte** erreicht.
 
 ## Ablauf
 
 1. Lehrperson öffnet `/host` und gibt den Lehrperson-Schlüssel ein.
 2. „Neue Spielrunde eröffnen“ zeigt einen Beitritts-QR-Code. Teams wählen einen Gruppennamen.
 3. „Spiel starten“ zeigt den Spotify-QR-Code. Nur die Lehrperson scannt ihn und startet den Song über ihr Spotify-Konto.
-4. Die Teams tippen in Runde 1 das Erscheinungsjahr ein. Später wählen sie die Stelle zwischen den sichtbaren Jahreskarten. Titel und Interpret sind freiwillig.
+4. Die Teams tippen beim ersten Song das Erscheinungsjahr ein. Später wählen sie die Stelle zwischen den sichtbaren Jahreskarten. Titel und Interpret sind freiwillig.
 5. Die Lehrperson deckt auf, prüft die Antwortvorschläge und übernimmt die Wertung. Richtige Einordnung: **1 Punkt**; Titel **oder** Interpret: **1 Musik-Karte**; drei Musik-Karten: **1 Zusatzpunkt**. Nach der Runde, in der ein Team 10 Punkte erreicht, endet das Spiel.
 
-Eine Antwort kann vor dem Aufdecken geändert werden. Die Schaltfläche „Letzte Aktion zurück“ nimmt auch eine Wertung zurück. Gruppen und Antworten werden nur für diese Spielrunde gespeichert.
+Eine Antwort kann vor dem Aufdecken geändert werden. Die Schaltfläche „Letzte Aktion zurück“ nimmt auch eine Wertung zurück. Nach 10 Punkten eröffnet die Lehrperson eine neue Spielrunde: Neue Teams melden sich an, die Punkte beginnen bei null, und bereits gehörte oder übersprungene Songs bleiben ausgeschlossen. Wenn alle ausgewählten Songs verbraucht sind, kann die Lehrperson ausdrücklich eine neue Serie mit allen Songs beginnen. Der Songvorrat bleibt auch nach einem Serverneustart erhalten.
 
 ## Lokal starten
 
@@ -37,9 +37,9 @@ Tests: `npm test`. Es werden keine npm-Pakete benötigt.
 
 - Teams nutzen frei gewählte Gruppennamen; es werden keine Schülerkonten, E-Mail-Adressen oder persönlichen Namen benötigt.
 - Der Lehrperson-Schlüssel steht nur als Railway-Variable auf dem Server und wird im Browser der Lehrperson für die aktuelle Sitzung gespeichert. Auf dem Beamer sollte die Anmeldung vor Unterrichtsbeginn erfolgen.
-- Eine Spielrunde pro Dienst. „Neue Spielrunde eröffnen“ ersetzt den bisherigen Spielstand. Durch ein Railway-Volume bleibt der aktive Spielstand bei einem Neustart erhalten.
+- Eine aktive Spielrunde pro Dienst. Die nächste Runde ersetzt Teams, Punkte und Zeitleiste; die Liste bereits verwendeter Songs bleibt erhalten. Durch ein Railway-Volume bleibt der Spielstand bei einem Neustart erhalten.
 - Antworten werden automatisch bei exaktem Jahr oder korrekter Position geprüft. Titel und Interpreten werden nach einfacher Schreibweisen-Anpassung vorgeschlagen; die Lehrperson kann die Häkchen vor der Wertung ändern.
 - Songs werden **nicht** von diesem Projekt gespeichert oder gestreamt. QR-Codes verlinken auf Spotify. Ein Spotify-Konto und Internetzugang sind für die Wiedergabe erforderlich.
 - Der Server ist für eine einzelne Schulklasse ausgelegt und läuft als **eine** Railway-Instanz. Für mehrere gleichzeitige Klassen oder Instanzen wäre eine Datenbank sinnvoll.
 
-Die Jahresangaben beziehen sich auf die erste Veröffentlichung des jeweiligen Songs, nicht auf das Veröffentlichungsjahr eines späteren Spotify-Albums.
+Die Jahresangaben beziehen sich auf die erste Veröffentlichung der gespielten Fassung beziehungsweise des jeweiligen Songs, nicht auf das Veröffentlichungsjahr eines späteren Spotify-Albums. Bei „Mary's Boy Child / Oh My Lord“ gilt die Fassung von Boney M. aus 1978.

@@ -1,0 +1,12 @@
+{
+  "name": "weihnachts-hitster-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interaktives Musik-Zeitreise-Spiel für Schulklassen",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" },
+  "license": "UNLICENSED"
+}

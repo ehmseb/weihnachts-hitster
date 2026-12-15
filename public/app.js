@@ -1,0 +1,304 @@
+'use strict';
+const app = document.getElementById('app');
+const hostMode = location.pathname === '/host' || location.pathname === '/';
+const room = new URLSearchParams(location.search).get('room')?.toUpperCase() || '';
+let adminKey = sessionStorage.getItem('hitster-admin') || '';
+let teamToken = room ? localStorage.getItem('hitster-team-' + room) || '' : '';
+let host = null, publicGame = null, source = null, songs = [];
+let formDraft = {}, formRound = '', awardDraft = {}, awardRound = '';
+
+function h(tag, className, content) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (content !== undefined) element.textContent = content;
+  return element;
+}
+function append(parent, ...children) { children.forEach(child => parent.append(child)); return parent; }
+function button(label, kind, action) {
+  const element = h('button', 'button ' + kind, label);
+  element.type = 'button'; element.onclick = action; return element;
+}
+function label(text, control) { return append(h('label', 'field'), h('span', null, text), control); }
+function field(type, placeholder, value = '') {
+  const control = h('input', 'input'); control.type = type; control.placeholder = placeholder; control.value = value; return control;
+}
+function err(error) {
+  const old = document.getElementById('app-error'); old?.remove();
+  const box = h('div', 'error', error.message || String(error)); box.id = 'app-error'; app.prepend(box);
+}
+async function api(url, method = 'GET', payload, token = '') {
+  const response = await fetch(url, {
+    method, headers: { ...(payload ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    ...(payload ? { body: JSON.stringify(payload) } : {}), cache: 'no-store'
+  });
+  let result; try { result = await response.json(); } catch { throw Error('Keine Antwort vom Spielserver.'); }
+  if (!response.ok) throw Error(result.error || 'Aktion fehlgeschlagen.');
+  return result;
+}
+function status(message) { document.getElementById('status').textContent = message; }
+function subscribe(code) {
+  source?.close(); source = new EventSource('/api/events?room=' + encodeURIComponent(code));
+  source.onopen = () => status('Live verbunden');
+  source.onerror = () => status('Verbindung wird erneuert …');
+  source.addEventListener('change', () => refresh().catch(err));
+}
+function qr(canvas, data) {
+  const code = new QRCode(-1, QRErrorCorrectLevel.M); code.addData(data); code.make();
+  const cells = code.getModuleCount(), margin = 4, size = 7;
+  canvas.width = canvas.height = (cells + margin * 2) * size;
+  const ctx = canvas.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#173d33';
+  for (let row = 0; row < cells; row++) for (let col = 0; col < cells; col++)
+    if (code.isDark(row, col)) ctx.fillRect((col + margin) * size, (row + margin) * size, size, size);
+}
+function joinUrl(code) { return location.origin + '/join?room=' + encodeURIComponent(code); }
+function timeline(game) {
+  const panel = h('section', 'panel timeline');
+  append(panel, h('h2', null, 'Die Zeitleiste'));
+  if (!game.timeline?.length) { panel.append(h('div', 'placeholder', 'Hier erscheinen die aufgedeckten Songkarten.')); return panel; }
+  const cards = h('div', 'cards');
+  for (const song of game.timeline) {
+    const card = h('article', 'card');
+    append(card, h('div', 'year', String(song.year)), append(h('section'), h('b', null, song.title), h('div', null, song.artist)));
+    cards.append(card);
+  }
+  panel.append(cards); return panel;
+}
+function scoreboard(game) {
+  const panel = h('aside', 'panel'); panel.append(h('h2', null, 'Punktestand'));
+  for (const team of game.teams) {
+    const line = h('div', 'team-row'), left = h('div');
+    append(left, h('b', null, team.name), h('div', 'tokens', `Musik-Karten: ${team.tokens} / 3`));
+    append(line, left, h('strong', 'score', String(team.points))); panel.append(line);
+  }
+  return panel;
+}
+function spotifyUrl(t) { return t.url; }
+function validSpotify(url) { return /^https:\/\/open\.spotify\.com\/(intl-[\w-]+\/)?track\/[A-Za-z0-9]{22}\/?$/.test(url); }
+function editSong(index) {
+  const previous = songs[index];
+  const title = prompt('Songtitel:', previous?.title || ''); if (title === null) return;
+  const artist = prompt('Interpret oder Interpretin:', previous?.artist || ''); if (artist === null) return;
+  const year = prompt('Jahr der ersten Veröffentlichung:', previous?.year || ''); if (year === null) return;
+  const url = prompt('Direkter Spotify-Songlink:', previous?.url || ''); if (url === null) return;
+  const item = { title: title.trim(), artist: artist.trim(), year: Number(year), url: url.trim().split('?')[0], enabled: previous?.enabled !== false };
+  if (!item.title || !item.artist || !Number.isInteger(item.year) || item.year < 1900 || item.year > 2100 || !validSpotify(item.url)) return err(Error('Bitte Titel, Interpret, Jahr und einen direkten Spotify-Songlink eingeben.'));
+  if (previous) songs[index] = item; else songs.push(item);
+  localStorage.setItem('hitster-songs', JSON.stringify(songs)); renderHost();
+}
+function heading(kicker, title) { return append(h('div'), h('div', 'eyebrow', kicker), h('h1', null, title)); }
+async function hostAction(path, data = {}) {
+  try { await api('/api/host/' + path, 'POST', { ...data, room: host?.room }, adminKey); await refresh(); }
+  catch (error) { err(error); }
+}
+async function refresh() {
+  if (hostMode) {
+    if (!adminKey) return;
+    try { host = (await api('/api/host', 'GET', null, adminKey)).game; renderHost(); }
+    catch (error) { if (/Schlüssel/.test(error.message)) { adminKey = ''; sessionStorage.removeItem('hitster-admin'); renderHost(); } else err(error); }
+  } else {
+    try {
+      publicGame = await api('/api/state?room=' + encodeURIComponent(room), 'GET', null, teamToken);
+      if (teamToken && !publicGame.joined) { teamToken = ''; localStorage.removeItem('hitster-team-' + room); }
+      renderTeam();
+    } catch (error) { err(error); }
+  }
+}
+function login() {
+  app.replaceChildren(); const box = h('section', 'panel center'), input = field('password', 'Lehrperson-Schlüssel'); input.autocomplete = 'current-password';
+  append(box, heading('Lehrperson', 'Spielleitung anmelden'), h('p', 'muted', 'Den Schlüssel legst du einmal in Railway als GAME_ADMIN_KEY fest. Die Schülerteams brauchen keinen Schlüssel.'), label('Lehrperson-Schlüssel', input));
+  const submit = async () => { adminKey = input.value.trim(); if (!adminKey) return; sessionStorage.setItem('hitster-admin', adminKey); await refresh(); };
+  input.onkeydown = event => { if (event.key === 'Enter') submit(); };
+  box.append(button('Spiel öffnen →', 'primary', submit)); app.append(box);
+}
+function hostSetup() {
+  app.replaceChildren(); app.append(heading('Lehrperson · Vorbereitung', 'Weihnachts-Hitster starten'));
+  const grid = h('div', 'cols'), listPanel = h('section', 'panel'), side = h('aside', 'panel');
+  append(listPanel, h('h2', null, 'Songauswahl'), h('p', 'muted small', '30 Songs sind vorbereitet. Du kannst Titel abwählen und eigene ergänzen. Die Reihenfolge wird beim Start gemischt.'));
+  const list = h('div', 'track-list');
+  songs.forEach((song, i) => {
+    const row = h('div', 'track'), check = h('input'), name = h('span', null, `${song.title} · ${song.artist} · ${song.year}`);
+    check.type = 'checkbox'; check.checked = song.enabled !== false;
+    check.onchange = () => { songs[i].enabled = check.checked; localStorage.setItem('hitster-songs', JSON.stringify(songs)); };
+    append(row, append(h('label'), check, name), button('Ändern', 'soft', () => editSong(i))); list.append(row);
+  });
+  listPanel.append(list, append(h('div', 'buttons'), button('+ Song hinzufügen', 'soft', () => editSong(null))));
+  append(side, h('h2', null, 'Ablauf'), h('p', null, '1. Spiel eröffnen und den Beitrittscode zeigen.'), h('p', null, '2. Ein Handy pro Team meldet sich mit einem Gruppennamen an.'), h('p', null, '3. Du startest Songs mit Spotify und deckst nach der Abgabe auf.'), h('p', 'notice small', 'Richtiges Jahr bzw. richtige Stelle: 1 Punkt. Titel oder Interpret: 1 Musik-Karte. Drei Karten: 1 Punkt. Bei 10 Punkten ist Schluss.'));
+  side.append(button('Neue Spielrunde eröffnen →', 'primary', async () => {
+    const chosen = songs.filter(song => song.enabled !== false);
+    if (!chosen.length) return err(Error('Bitte mindestens einen Song auswählen.'));
+    await hostAction('create', { songs: chosen.map(({ title, artist, year, url }) => ({ title, artist, year, url })) });
+  })); append(grid, listPanel, side); app.append(grid);
+}
+function hostLobby(game) {
+  app.replaceChildren(); app.append(heading('Beitritt · ' + game.room, 'Teams anmelden'));
+  const grid = h('div', 'cols'), join = h('section', 'panel split'), side = h('aside', 'panel');
+  const frame = h('div', 'qr-frame'), canvas = h('canvas'); canvas.setAttribute('aria-label', 'Beitritts-QR-Code für die Teams'); frame.append(canvas);
+  const info = h('div'); append(info, h('h2', null, 'QR-Code scannen'), h('p', null, 'Ein Handy pro Team. Gruppennamen wählen und auf die erste Runde warten.'), h('p', 'code', game.room), h('p', 'hint', joinUrl(game.room)), h('p', 'muted small', 'Dieser QR-Code ist für die Teams. Der Spotify-QR-Code erscheint erst während der Runde.'));
+  append(join, frame, info); qr(canvas, joinUrl(game.room));
+  append(side, h('h2', null, `Angemeldet: ${game.teams.length}`));
+  const names = h('div', 'join-list'); for (const team of game.teams) {
+    const chip = h('span', 'chip', team.name + ' '), remove = h('button', 'top-button', '×');
+    remove.title = `${team.name} entfernen`; remove.setAttribute('aria-label', remove.title);
+    remove.onclick = () => { if (confirm(`${team.name} aus der Lobby entfernen?`)) hostAction('remove', { teamId: team.id }); };
+    chip.append(remove); names.append(chip);
+  }
+  side.append(names, append(h('div', 'buttons'), button('Spiel starten →', 'primary', () => hostAction('start'))));
+  append(grid, join, side); app.append(grid);
+}
+function getSlotLabel(timeline, slot) {
+  if (!timeline.length) return 'Jahreszahl';
+  if (slot === 0) return `vor ${timeline[0].year}`;
+  if (slot === timeline.length) return `nach ${timeline.at(-1).year}`;
+  return `zwischen ${timeline[slot - 1].year} und ${timeline[slot].year}`;
+}
+function locationAnswer(game) {
+  const song = game.answer, timeline = game.timeline;
+  if (!timeline.length) return 'Erste Runde: genaues Jahr ' + song.year;
+  const slot = timeline.filter(card => card.year <= song.year).length;
+  return getSlotLabel(timeline, slot);
+}
+function hostReview(game) {
+  const key = game.room + ':' + game.index;
+  if (awardRound !== key) {
+    awardRound = key; awardDraft = {};
+    for (const submission of game.submissions) awardDraft[submission.teamId] = { ...submission.suggestion };
+  }
+  const panel = h('section', 'panel timeline'), answer = h('div', 'answer');
+  append(answer, h('strong', null, String(game.answer.year)), h('b', null, game.answer.title), h('div', null, game.answer.artist));
+  append(panel, h('h2', null, 'Antworten prüfen'), answer, h('p', 'muted', 'Richtige Stelle: ' + locationAnswer(game) + '. Die Häkchen sind Vorschläge; du kannst sie bei Schreibvarianten ändern.'));
+  for (const submission of game.submissions) {
+    const line = h('div', 'review-row'); append(line, h('b', null, submission.name));
+    if (!submission.answer) { line.append(h('div', 'guess muted', 'Keine Antwort abgegeben.')); panel.append(line); continue; }
+    const guess = submission.answer;
+    append(line, h('div', 'guess', `${game.timeline.length ? getSlotLabel(game.timeline, guess.slot) : guess.year + ' · Jahr'} · ${guess.title || '–'} · ${guess.artist || '–'}`));
+    for (const [key, text] of [['placement', 'Jahr / Stelle'], ['recognition', 'Titel / Interpret']]) {
+      const check = h('input'); check.type = 'checkbox'; check.checked = !!awardDraft[submission.teamId]?.[key];
+      check.onchange = () => { awardDraft[submission.teamId][key] = check.checked; };
+      append(line, append(h('label'), check, h('span', null, text)));
+    }
+    panel.append(line);
+  }
+  panel.append(append(h('div', 'buttons'), button('Wertung übernehmen →', 'primary', () => hostAction('finalize', {
+    awards: Object.entries(awardDraft).map(([teamId, flags]) => ({ teamId, placement: !!flags.placement, recognition: !!flags.recognition }))
+  })))); return panel;
+}
+function hostPlaying(game) {
+  app.replaceChildren(); app.append(heading(`Runde ${game.index + 1} von ${game.total} · Ziel: 10 Punkte`, game.phase === 'review' ? 'Song aufgedeckt' : 'Song anhören und raten'));
+  const grid = h('div', 'cols'), stage = h('section', 'panel'), side = scoreboard(game);
+  if (game.phase === 'playing') {
+    const row = h('div', 'split'), frame = h('div', 'qr-frame'), canvas = h('canvas');
+    canvas.setAttribute('aria-label', 'Spotify-QR-Code für die Lehrperson'); frame.append(canvas); qr(canvas, game.spotifyUrl);
+    const info = h('div'); append(info, h('div', 'eyebrow', 'Geheime Songkarte'), h('h2', null, 'Scanne den Song'), h('p', null, 'Nur du scannst den QR-Code. Starte den Song auf deinem Spotify-Handy; der Titel kann dort sichtbar werden.'), h('p', 'muted', game.timeline.length ? 'Die Teams wählen die Stelle zwischen den Jahreskarten.' : 'Erste Runde: Die Teams schätzen das genaue Erscheinungsjahr.'));
+    const submitted = game.teams.filter(team => team.submitted).length;
+    append(info, h('p', 'success', `${submitted} von ${game.teams.length} Teams haben abgegeben.`), append(h('div', 'buttons'), button('Antwort aufdecken', 'primary', () => hostAction('reveal'))));
+    append(row, frame, info); stage.append(row);
+  } else {
+    stage.append(h('h2', null, 'Auflösung'), h('p', null, 'Prüfe die Teamantworten unten und bestätige die Punkte.'));
+  }
+  append(grid, stage, side); app.append(grid);
+  if (game.phase === 'review') app.append(hostReview(game));
+  app.append(timeline(game));
+  const controls = h('div', 'buttons');
+  if (game.canUndo) controls.append(button('Letzte Aktion zurück', 'soft', () => hostAction('undo')));
+  controls.append(button('Song überspringen', 'soft', () => {
+    if (confirm('Diesen Song ohne Wertung überspringen?')) hostAction('skip');
+  })); app.append(controls);
+}
+function hostFinished(game) {
+  app.replaceChildren(); const winners = game.teams.filter(team => team.points >= 10);
+  append(app, heading('Spiel beendet', winners.length ? winners.map(team => team.name).join(' & ') + ' gewinnt!' : 'Alle Songs gespielt'));
+  const panel = h('section', 'panel');
+  append(panel, h('div', 'winner', winners.length ? '10 Punkte erreicht!' : 'Der Songstapel ist leer.'), h('p', 'muted', 'Die fertige Zeitleiste und der Punktestand stehen unten.'));
+  panel.append(append(h('div', 'buttons'), button('Neue Spielrunde eröffnen', 'primary', () => {
+    if (confirm('Neue Runde eröffnen? Der bisherige Punktestand wird ersetzt.')) hostAction('create', { songs: songs.filter(song => song.enabled !== false).map(({ title, artist, year, url }) => ({ title, artist, year, url })) });
+  }), button('Letzte Aktion zurück', 'soft', () => hostAction('undo'))));
+  app.append(panel, append(h('div', 'cols'), timeline(game), scoreboard(game)));
+}
+function renderHost() {
+  if (!adminKey) return login();
+  if (!host) return hostSetup();
+  if (host.room && (!source || source.room !== host.room)) { subscribe(host.room); source.room = host.room; }
+  if (host.phase === 'lobby') hostLobby(host);
+  else if (host.phase === 'finished') hostFinished(host);
+  else hostPlaying(host);
+}
+function teamJoin(game) {
+  app.replaceChildren(); const box = h('section', 'panel center'), input = field('text', 'z. B. Weihnachtssterne');
+  input.maxLength = 32; input.autocomplete = 'off';
+  append(box, heading('Beitrittscode ' + room, 'Als Team anmelden'), h('p', 'muted', 'Ein Handy pro Team reicht. Wählt einen Gruppennamen; persönliche Konten sind nicht nötig.'), label('Gruppenname', input));
+  const submit = async () => {
+    try {
+      const result = await api('/api/join', 'POST', { room, name: input.value });
+      teamToken = result.teamToken; localStorage.setItem('hitster-team-' + room, teamToken);
+      publicGame = result.state; renderTeam();
+    } catch (error) { err(error); }
+  };
+  input.onkeydown = event => { if (event.key === 'Enter') submit(); };
+  box.append(button('Dem Spiel beitreten →', 'primary', submit)); app.append(box);
+}
+function teamForm(game) {
+  const round = game.room + ':' + game.index;
+  if (formRound !== round) { formRound = round; formDraft = { year: '', slot: '', title: '', artist: '', ...game.ownSubmission }; }
+  const first = game.timeline.length === 0, box = h('section', 'panel center');
+  append(box, heading(`Runde ${game.index + 1} · ${game.joined.name}`, first ? 'Welches Erscheinungsjahr?' : 'Wo liegt der neue Song?'));
+  if (first) {
+    const year = field('number', 'z. B. 1984', formDraft.year ?? ''); year.min = '1900'; year.max = '2100';
+    year.oninput = () => { formDraft.year = year.value; }; box.append(label('Jahr', year));
+  } else {
+    const select = h('select', 'input');
+    const blank = h('option', null, 'Bitte eine Stelle wählen'); blank.value = ''; select.append(blank);
+    for (let i = 0; i <= game.timeline.length; i++) {
+      const option = h('option', null, getSlotLabel(game.timeline, i)); option.value = String(i); select.append(option);
+    }
+    select.value = formDraft.slot === null || formDraft.slot === '' ? '' : String(formDraft.slot);
+    select.onchange = () => { formDraft.slot = select.value; }; box.append(label('Stelle in der Zeitleiste', select));
+  }
+  const title = field('text', 'Wenn du ihn kennst', formDraft.title || ''), artist = field('text', 'Wenn du sie oder ihn kennst', formDraft.artist || '');
+  title.maxLength = artist.maxLength = 90;
+  title.oninput = () => { formDraft.title = title.value; }; artist.oninput = () => { formDraft.artist = artist.value; };
+  append(box, label('Titel (freiwillig)', title), label('Interpret oder Interpretin (freiwillig)', artist));
+  const submit = button(game.ownSubmission ? 'Antwort ändern' : 'Antwort abschicken →', 'primary', async () => {
+    try {
+      if (first && !/^\d{4}$/.test(String(formDraft.year))) return err(Error('Bitte ein vierstelliges Jahr eingeben.'));
+      if (!first && (formDraft.slot === '' || formDraft.slot === null)) return err(Error('Bitte eine Stelle auswählen.'));
+      publicGame = await api('/api/submit', 'POST', { room, year: first ? Number(formDraft.year) : null, slot: first ? null : Number(formDraft.slot), title: formDraft.title, artist: formDraft.artist }, teamToken);
+      renderTeam();
+    } catch (error) { err(error); }
+  });
+  append(box, game.ownSubmission ? h('p', 'success', 'Antwort gespeichert. Bis zur Auflösung kannst du sie noch ändern.') : h('p', 'hint', 'Titel und Interpret sind freiwillig; die Einordnung muss ausgefüllt sein.'), submit);
+  return box;
+}
+function renderTeam() {
+  if (!room) { app.replaceChildren(append(h('section', 'panel center'), heading('Spielbeitritt', 'Beitrittscode fehlt'), h('p', null, 'Scanne den QR-Code am Beamer, um deiner Runde beizutreten.'))); return; }
+  if (!publicGame) return;
+  if (!publicGame.joined) return teamJoin(publicGame);
+  app.replaceChildren();
+  if (publicGame.phase === 'lobby') app.append(append(h('section', 'panel center'), heading('Team ' + publicGame.joined.name, 'Ihr seid dabei!'), h('p', 'muted', 'Wartet, bis die Lehrperson die erste Runde startet.')));
+  if (publicGame.phase === 'playing') app.append(teamForm(publicGame));
+  if (publicGame.phase === 'review') {
+    const answer = publicGame.answer, box = h('section', 'panel center');
+    append(box, heading('Auflösung', 'Der Song ist aufgedeckt'), append(h('div', 'answer'), h('strong', null, String(answer.year)), h('b', null, answer.title), h('div', null, answer.artist)), h('p', 'muted', 'Die Lehrperson prüft die Antworten und vergibt die Punkte.'));
+    app.append(box);
+  }
+  if (publicGame.phase === 'finished') {
+    const winners = publicGame.teams.filter(team => team.points >= 10);
+    app.append(append(h('section', 'panel center'), heading('Spiel beendet', winners.length ? winners.map(t => t.name).join(' & ') + ' gewinnt!' : 'Alle Songs gespielt'), h('p', 'muted', 'Der Punktestand steht unten.')));
+  }
+  app.append(append(h('div', 'stack'), timeline(publicGame), scoreboard(publicGame)));
+}
+document.getElementById('fullscreen').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+async function init() {
+  if (hostMode) {
+    const presets = await (await fetch('/songs.json')).json();
+    try {
+      const saved = JSON.parse(localStorage.getItem('hitster-songs') || 'null');
+      songs = Array.isArray(saved) ? saved : presets;
+      const originals = new Set(songs.map(song => song.url));
+      for (const song of presets) if (!originals.has(song.url)) songs.push(song);
+    } catch { songs = presets; }
+    renderHost(); if (adminKey) await refresh();
+  } else { await refresh(); if (publicGame) subscribe(room); }
+  setInterval(() => refresh().catch(() => {}), 15000);
+}
+init().catch(err);

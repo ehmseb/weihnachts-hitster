@@ -8,6 +8,7 @@ if (hostMode && !hostId) { hostId = crypto.randomUUID(); localStorage.setItem('h
 let teamToken = room ? localStorage.getItem('hitster-team-' + room) || '' : '';
 let host = null, publicGame = null, source = null, songs = [];
 let formDraft = {}, formRound = '', awardDraft = {}, awardRound = '';
+let teamRefreshSequence = 0, joining = false;
 
 function h(tag, className, content) {
   const element = document.createElement(tag);
@@ -114,11 +115,15 @@ async function refresh() {
     try { host = (await api('/api/host', 'GET', null, adminKey)).game; renderHost(); }
     catch (error) { if (/Schlüssel/.test(error.message)) { adminKey = ''; sessionStorage.removeItem('hitster-admin'); renderHost(); } else err(error); }
   } else {
+    if (joining) return;
+    const requestedToken = teamToken, sequence = ++teamRefreshSequence;
     try {
-      publicGame = await api('/api/state?room=' + encodeURIComponent(room), 'GET', null, teamToken);
-      if (teamToken && !publicGame.joined) { teamToken = ''; localStorage.removeItem('hitster-team-' + room); }
+      const state = await api('/api/state?room=' + encodeURIComponent(room), 'GET', null, requestedToken);
+      if (joining || requestedToken !== teamToken || sequence !== teamRefreshSequence) return;
+      publicGame = state;
+      if (requestedToken && !state.joined) { teamToken = ''; localStorage.removeItem('hitster-team-' + room); }
       renderTeam();
-    } catch (error) { err(error); }
+    } catch (error) { if (!joining && requestedToken === teamToken && sequence === teamRefreshSequence) err(error); }
   }
 }
 function login() {
@@ -255,11 +260,14 @@ function teamJoin(game) {
   input.maxLength = 32; input.autocomplete = 'off';
   append(box, heading('Beitrittscode ' + room, 'Als Team anmelden'), h('p', 'muted', 'Ein Handy pro Team reicht. Wählt einen Gruppennamen; persönliche Konten sind nicht nötig.'), label('Gruppenname', input));
   const submit = async () => {
+    if (joining) return;
+    joining = true; teamRefreshSequence++;
     try {
       const result = await api('/api/join', 'POST', { room, name: input.value });
       teamToken = result.teamToken; localStorage.setItem('hitster-team-' + room, teamToken);
       publicGame = result.state; renderTeam();
     } catch (error) { err(error); }
+    finally { joining = false; }
   };
   input.onkeydown = event => { if (event.key === 'Enter') submit(); };
   box.append(button('Dem Spiel beitreten →', 'primary', submit)); app.append(box);
@@ -290,6 +298,7 @@ function teamForm(game) {
       if (first && !/^\d{4}$/.test(String(formDraft.year))) return err(Error('Bitte ein vierstelliges Jahr eingeben.'));
       if (!first && (formDraft.slot === '' || formDraft.slot === null)) return err(Error('Bitte eine Stelle auswählen.'));
       publicGame = await api('/api/submit', 'POST', { room, year: first ? Number(formDraft.year) : null, slot: first ? null : Number(formDraft.slot), title: formDraft.title, artist: formDraft.artist }, teamToken);
+      teamRefreshSequence++;
       renderTeam();
     } catch (error) { err(error); }
   });

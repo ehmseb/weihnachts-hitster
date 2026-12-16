@@ -6,10 +6,11 @@ const vm = require('node:vm');
 
 test('Verspätete anonyme Aktualisierung löscht eine erfolgreiche Team-Anmeldung nicht', async () => {
   class Element {
-    constructor(tag) { this.tag = tag; this.children = []; this.textContent = ''; this.value = ''; }
+    constructor(tag) { this.tag = tag; this.tagName = tag.toUpperCase(); this.children = []; this.textContent = ''; this.value = ''; }
     append(...children) { this.children.push(...children); return this; }
     prepend(child) { this.children.unshift(child); }
     replaceChildren(...children) { this.children = children; }
+    contains(node) { return this === node || this.children.some(child => child.contains(node)); }
     remove() {}
     setAttribute() {}
   }
@@ -18,6 +19,7 @@ test('Verspätete anonyme Aktualisierung löscht eine erfolgreiche Team-Anmeldun
   const anonymous = { room: 'ABC123', phase: 'lobby', timeline: [], teams: [], joined: null };
   const joined = { ...anonymous, teams: [{ id: 'team-1', name: 'Rentier', points: 0, tokens: 0 }],
     joined: { id: 'team-1', name: 'Rentier' } };
+  let currentState = joined;
   let stateCalls = 0, finishOldRequest;
   const response = data => ({ ok: true, json: async () => data });
   const browser = {
@@ -34,7 +36,7 @@ test('Verspätete anonyme Aktualisierung löscht eine erfolgreiche Team-Anmeldun
         if (stateCalls === 1) return Promise.resolve(response(anonymous));
         if (stateCalls === 2) return new Promise(resolve => { finishOldRequest = () => resolve(response(anonymous)); });
         assert.equal(options.headers.Authorization, 'Bearer token-1');
-        return Promise.resolve(response(joined));
+        return Promise.resolve(response(currentState));
       }
       if (url === '/api/join') return Promise.resolve(response({ teamToken: 'token-1', state: joined }));
       throw Error('Unerwartete Anfrage: ' + url);
@@ -58,4 +60,17 @@ test('Verspätete anonyme Aktualisierung löscht eine erfolgreiche Team-Anmeldun
   assert.ok(elements(app).some(element => element.textContent === 'Ihr seid dabei!'));
   await vm.runInContext('refresh()', browser);
   assert.ok(elements(app).some(element => element.textContent === 'Ihr seid dabei!'));
+
+  currentState = { ...joined, phase: 'playing', index: 0, total: 12, ownSubmission: null };
+  await vm.runInContext('refresh()', browser);
+  const yearInput = elements(app).find(element => element.tag === 'input' && element.type === 'number');
+  yearInput.value = '1984';
+  browser.document.activeElement = yearInput;
+  currentState = { ...currentState, teams: [{ ...joined.teams[0], submitted: true }] };
+  await vm.runInContext('refresh()', browser);
+  assert.equal(app.contains(yearInput), true, 'Eingabefeld bleibt bei einer Teamaktualisierung erhalten');
+  assert.equal(yearInput.value, '1984');
+  currentState = { ...currentState, phase: 'review', answer: { year: 1984, title: 'Test', artist: 'Test' } };
+  await vm.runInContext('refresh()', browser);
+  assert.equal(app.contains(yearInput), false, 'Beim Aufdecken wechselt die Ansicht weiterhin');
 });

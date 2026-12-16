@@ -120,9 +120,13 @@ async function refresh() {
     try {
       const state = await api('/api/state?room=' + encodeURIComponent(room), 'GET', null, requestedToken);
       if (joining || requestedToken !== teamToken || sequence !== teamRefreshSequence) return;
+      const focused = document.activeElement;
+      const editing = focused && app.contains(focused) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(focused.tagName);
+      const sameScreen = publicGame && publicGame.room === state.room && publicGame.phase === state.phase &&
+        publicGame.index === state.index && publicGame.joined?.id === state.joined?.id;
       publicGame = state;
       if (requestedToken && !state.joined) { teamToken = ''; localStorage.removeItem('hitster-team-' + room); }
-      renderTeam();
+      if (!editing || !sameScreen) renderTeam();
     } catch (error) { if (!joining && requestedToken === teamToken && sequence === teamRefreshSequence) err(error); }
   }
 }

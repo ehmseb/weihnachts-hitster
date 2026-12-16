@@ -8,6 +8,8 @@ const { spawn } = require('node:child_process');
 
 const songs = require('../public/songs.json');
 const secret = 'test-key-only-for-local-test-123456';
+const hostA = 'eea7a9c1-812c-4a57-9872-555555555551';
+const hostB = 'eea7a9c1-812c-4a57-9872-555555555552';
 
 async function freePort() {
   const listener = net.createServer();
@@ -39,7 +41,8 @@ test('Beitritt, verdeckte Antworten, Wertung bis 10 Punkte, Rückgängig und Neu
   const base = `http://127.0.0.1:${port}`;
   async function request(route, body, token) {
     const response = await fetch(base + route, { method: body ? 'POST' : 'GET', headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {})
+      ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(route.startsWith('/api/host') ? { 'X-Host-Session': hostA } : {})
     }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: response.status, data: await response.json() };
   }
@@ -131,7 +134,8 @@ test('40 unterschiedliche Jahre; drei Spielrunden ohne Wiederholungen, auch nach
   const base = `http://127.0.0.1:${port}`;
   async function request(route, body, token = secret) {
     const response = await fetch(base + route, { method: body ? 'POST' : 'GET', headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: 'Bearer ' + token
+      ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: 'Bearer ' + token,
+      ...(route.startsWith('/api/host') ? { 'X-Host-Session': hostA } : {})
     }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: response.status, data: await response.json() };
   }
@@ -190,5 +194,57 @@ test('40 unterschiedliche Jahre; drei Spielrunden ohne Wiederholungen, auch nach
     assert.equal(fresh.status, 201);
     assert.equal(fresh.data.game.roundNumber, 1);
     assert.equal(fresh.data.game.total, 40);
+  } finally { await stop(child); fs.rmSync(temp, { recursive: true, force: true }); }
+});
+
+test('Zwei Lehrpersonen haben getrennte Spiele und können unabhängig zurücksetzen', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hitster-hosts-'));
+  const port = await freePort(), dataFile = path.join(temp, 'game.json');
+  let child = await start(port, dataFile);
+  const base = `http://127.0.0.1:${port}`;
+  async function request(route, body, hostId = hostA, token = secret) {
+    const response = await fetch(base + route, { method: body ? 'POST' : 'GET', headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(route.startsWith('/api/host') ? { 'X-Host-Session': hostId } : {})
+    }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, data: await response.json() };
+  }
+  const teacher = (id, action, body) => request('/api/host' + (action ? '/' + action : ''), body, id);
+  try {
+    assert.equal((await teacher(hostA, '')).data.game, null);
+    const first = (await teacher(hostA, 'create', { songs: songs.slice(0, 12) })).data.game;
+    assert.equal((await teacher(hostB, '')).data.game, null, 'Kollegin sieht keinen fremden Spielstand');
+    const second = (await teacher(hostB, 'create', { songs: songs.slice(12, 24) })).data.game;
+    assert.notEqual(first.room, second.room);
+    const joined = await request('/api/join', { room: first.room, name: 'Sterne' }, hostA, '');
+    const teamId = joined.data.state.joined.id;
+    const teamToken = joined.data.teamToken;
+    await teacher(hostA, 'start', { room: first.room });
+    const playing = (await teacher(hostA, '')).data.game;
+    const song = songs.find(item => item.url === playing.spotifyUrl);
+    await request('/api/submit', { room: first.room, year: song.year, title: '', artist: '' }, hostA, teamToken);
+    await teacher(hostA, 'reveal', { room: first.room });
+    await teacher(hostA, 'finalize', { room: first.room, awards: [{ teamId, placement: true, recognition: false }] });
+    assert.equal((await teacher(hostA, '')).data.game.teams[0].points, 1);
+    assert.equal((await teacher(hostB, '')).data.game.room, second.room);
+    assert.equal((await teacher(hostB, 'reset-round', {})).data.game.teams.length, 0);
+    const replay = (await teacher(hostA, 'reset-round', {})).data.game;
+    assert.equal(replay.room, first.room);
+    assert.equal(replay.phase, 'lobby');
+    assert.equal(replay.teams[0].points, 0);
+    assert.equal(replay.timeline.length, 0);
+    assert.equal(replay.total, 12);
+    assert.equal((await request('/api/state?room=' + first.room, null, hostA, teamToken)).data.joined.name, 'Sterne');
+    await stop(child); child = await start(port, dataFile);
+    assert.equal((await teacher(hostA, '')).data.game.room, first.room);
+    assert.equal((await teacher(hostB, '')).data.game.room, second.room);
+    assert.equal((await teacher(hostA, 'reset-all', {})).data.game, null);
+    assert.equal((await teacher(hostB, '')).data.game.room, second.room);
+    assert.equal((await request('/api/state?room=' + first.room, null, hostA, teamToken)).status, 404);
+    const fresh = (await teacher(hostA, 'create', { songs })).data.game;
+    assert.equal(fresh.roundNumber, 1);
+    assert.equal(fresh.total, 40);
+    assert.equal((await teacher(hostB, 'start', { room: first.room })).status, 404);
   } finally { await stop(child); fs.rmSync(temp, { recursive: true, force: true }); }
 });

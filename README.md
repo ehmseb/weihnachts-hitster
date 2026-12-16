@@ -12,6 +12,8 @@ Ein Spiel für eine Schulklasse: Die Lehrperson steuert die Beamer-Ansicht; ein 
 
 Eine Antwort kann vor dem Aufdecken geändert werden. Die Schaltfläche „Letzte Aktion zurück“ nimmt auch eine Wertung zurück. Nach 10 Punkten eröffnet die Lehrperson eine neue Spielrunde: Neue Teams melden sich an, die Punkte beginnen bei null, und bereits gehörte oder übersprungene Songs bleiben ausgeschlossen. Wenn alle ausgewählten Songs verbraucht sind, kann die Lehrperson ausdrücklich eine neue Serie mit allen Songs beginnen. Der Songvorrat bleibt auch nach einem Serverneustart erhalten.
 
+Lehrpersonen können denselben Link und denselben Lehrperson-Schlüssel verwenden. Jeder Browser erhält einen eigenen Spielstand, der beim Neuladen erhalten bleibt. Die IP-Adresse wird nicht zur Unterscheidung benutzt: Mehrere Personen im Schulnetz können dieselbe öffentliche IP haben. „Runde neu starten“ behält die angemeldeten Teams und setzt Punkte, Antworten und Zeitleiste dieser Runde zurück; ihre Songs dürfen erneut vorkommen. „Alles neu starten“ löscht den Spielstand dieses Browsers einschliesslich Teams und bereits gespielter Songs. Andere Lehrpersonen bleiben davon unberührt.
+
 ## Lokal starten
 
 Node.js 22 oder neuer installieren. Im Projektordner:
@@ -37,9 +39,10 @@ Tests: `npm test`. Es werden keine npm-Pakete benötigt.
 
 - Teams nutzen frei gewählte Gruppennamen; es werden keine Schülerkonten, E-Mail-Adressen oder persönlichen Namen benötigt.
 - Der Lehrperson-Schlüssel steht nur als Railway-Variable auf dem Server und wird im Browser der Lehrperson für die aktuelle Sitzung gespeichert. Auf dem Beamer sollte die Anmeldung vor Unterrichtsbeginn erfolgen.
-- Eine aktive Spielrunde pro Dienst. Die nächste Runde ersetzt Teams, Punkte und Zeitleiste; die Liste bereits verwendeter Songs bleibt erhalten. Durch ein Railway-Volume bleibt der Spielstand bei einem Neustart erhalten.
+- Pro Browser einer Lehrperson läuft eine aktive Spielrunde. Die nächste Runde ersetzt Teams, Punkte und Zeitleiste; die Liste bereits verwendeter Songs bleibt erhalten. Durch ein Railway-Volume bleiben die Spielstände bei einem Neustart erhalten.
+- Die zuvor gemeinsam gespeicherte Runde lässt sich keinem Browser sicher zuordnen und wird beim Wechsel auf getrennte Spiele nicht automatisch übernommen.
 - Antworten werden automatisch bei exaktem Jahr oder korrekter Position geprüft. Titel und Interpreten werden nach einfacher Schreibweisen-Anpassung vorgeschlagen; die Lehrperson kann die Häkchen vor der Wertung ändern.
 - Songs werden **nicht** von diesem Projekt gespeichert oder gestreamt. QR-Codes verlinken auf Spotify. Ein Spotify-Konto und Internetzugang sind für die Wiedergabe erforderlich.
-- Der Server ist für eine einzelne Schulklasse ausgelegt und läuft als **eine** Railway-Instanz. Für mehrere gleichzeitige Klassen oder Instanzen wäre eine Datenbank sinnvoll.
+- Der Server läuft als **eine** Railway-Instanz mit einem Volume. Für viele gleichzeitige Klassen oder mehrere Serverinstanzen wäre eine Datenbank sinnvoll.
 
 Die Jahresangaben beziehen sich auf die erste Veröffentlichung der gespielten Fassung beziehungsweise des jeweiligen Songs, nicht auf das Veröffentlichungsjahr eines späteren Spotify-Albums. Bei „Mary's Boy Child / Oh My Lord“ gilt die Fassung von Boney M. aus 1978.

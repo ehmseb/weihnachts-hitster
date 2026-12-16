@@ -3,6 +3,8 @@ const app = document.getElementById('app');
 const hostMode = location.pathname === '/host' || location.pathname === '/';
 const room = new URLSearchParams(location.search).get('room')?.toUpperCase() || '';
 let adminKey = sessionStorage.getItem('hitster-admin') || '';
+let hostId = hostMode ? localStorage.getItem('hitster-host-id') : null;
+if (hostMode && !hostId) { hostId = crypto.randomUUID(); localStorage.setItem('hitster-host-id', hostId); }
 let teamToken = room ? localStorage.getItem('hitster-team-' + room) || '' : '';
 let host = null, publicGame = null, source = null, songs = [];
 let formDraft = {}, formRound = '', awardDraft = {}, awardRound = '';
@@ -28,7 +30,7 @@ function err(error) {
 }
 async function api(url, method = 'GET', payload, token = '') {
   const response = await fetch(url, {
-    method, headers: { ...(payload ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    method, headers: { ...(payload ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(hostMode && url.startsWith('/api/host') ? { 'X-Host-Session': hostId } : {}) },
     ...(payload ? { body: JSON.stringify(payload) } : {}), cache: 'no-store'
   });
   let result; try { result = await response.json(); } catch { throw Error('Keine Antwort vom Spielserver.'); }
@@ -96,6 +98,16 @@ async function hostAction(path, data = {}) {
   try { await api('/api/host/' + path, 'POST', { ...data, room: host?.room }, adminKey); await refresh(); }
   catch (error) { err(error); }
 }
+function resetControls() {
+  const controls = h('div', 'buttons');
+  controls.append(button('Runde neu starten', 'soft', () => {
+    if (confirm('Diese Runde neu starten? Teams bleiben angemeldet. Punkte und Zeitleiste werden gelöscht; Songs dieser Runde können erneut kommen.')) hostAction('reset-round');
+  }));
+  controls.append(button('Alles neu starten', 'soft', () => {
+    if (confirm('Alles neu starten? Teams, Punkte und gespielte Songs dieser Serie werden gelöscht.')) hostAction('reset-all');
+  }));
+  return controls;
+}
 async function refresh() {
   if (hostMode) {
     if (!adminKey) return;
@@ -148,7 +160,7 @@ function hostLobby(game) {
     remove.onclick = () => { if (confirm(`${team.name} aus der Lobby entfernen?`)) hostAction('remove', { teamId: team.id }); };
     chip.append(remove); names.append(chip);
   }
-  side.append(names, append(h('div', 'buttons'), button('Spiel starten →', 'primary', () => hostAction('start'))));
+  side.append(names, append(h('div', 'buttons'), button('Spiel starten →', 'primary', () => hostAction('start'))), resetControls());
   append(grid, join, side); app.append(grid);
 }
 function getSlotLabel(timeline, slot) {
@@ -208,7 +220,7 @@ function hostPlaying(game) {
   if (game.canUndo) controls.append(button('Letzte Aktion zurück', 'soft', () => hostAction('undo')));
   controls.append(button('Song überspringen', 'soft', () => {
     if (confirm('Diesen Song ohne Wertung überspringen?')) hostAction('skip');
-  })); app.append(controls);
+  })); app.append(controls, resetControls());
 }
 function hostFinished(game) {
   app.replaceChildren(); const winners = game.teams.filter(team => team.points >= 10);
@@ -227,12 +239,12 @@ function hostFinished(game) {
       hostAction('create', { songs: chosenSongs(), resetPlayed: true });
   }));
   controls.append(button('Letzte Aktion zurück', 'soft', () => hostAction('undo')));
-  panel.append(controls);
+  panel.append(controls, resetControls());
   app.append(panel, append(h('div', 'cols'), timeline(game), scoreboard(game)));
 }
 function renderHost() {
   if (!adminKey) return login();
-  if (!host) return hostSetup();
+  if (!host) { source?.close(); source = null; return hostSetup(); }
   if (host.room && (!source || source.room !== host.room)) { subscribe(host.room); source.room = host.room; }
   if (host.phase === 'lobby') hostLobby(host);
   else if (host.phase === 'finished') hostFinished(host);

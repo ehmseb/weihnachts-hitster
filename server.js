@@ -206,10 +206,13 @@ function handleGameRequest(req, res, url, body, session) {
       const alreadyPlayed = new Set(body.resetPlayed === true ? [] : playedMarks());
       const available = cleaned.filter(song => !songMarks(song).some(mark => alreadyPlayed.has(mark)));
       if (!available.length) fail(409, 'Keine neuen Songs mehr übrig. Starte ausdrücklich eine neue Serie oder ergänze neue Titel.');
+      const keepTeams = body.keepTeams === true;
+      if (keepTeams && game?.phase !== 'finished') fail(409, 'Dieselben Teams können erst nach einer beendeten Runde übernommen werden.');
       // Jede Lehrperson hat einen eigenen Vorrat und einen eigenen Spielstand.
-      const code = newRoomCode();
+      const code = keepTeams ? game.code : newRoomCode();
+      const teams = keepTeams ? game.teams.map(({ id, token, name }) => ({ id, token, name, points: 0, tokens: 0 })) : [];
       game = { code, phase: 'lobby', roundNumber: body.resetPlayed === true ? 1 : (game?.roundNumber || 0) + 1,
-        usedSongMarks: [...alreadyPlayed], songs: available, index: 0, teams: [], submissions: {}, history: [], past: [] };
+        usedSongMarks: [...alreadyPlayed], songs: available, index: 0, teams, submissions: {}, history: [], past: [] };
       session.game = game;
       // Fisher-Yates für eine gleichmässige Zufallsreihenfolge.
       for (let i = game.songs.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [game.songs[i], game.songs[j]] = [game.songs[j], game.songs[i]]; }

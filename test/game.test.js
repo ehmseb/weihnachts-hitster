@@ -129,6 +129,24 @@ test('Beitritt, verdeckte Antworten, Wertung bis 10 Punkte, Rückgängig und Neu
     assert.equal(undone.phase, 'review');
     assert.equal(undone.teams[0].points, 9);
     assert.equal(undone.timeline.length, 7);
+    await teacher('finalize', { room, awards: [
+      { teamId: a.data.state.joined.id, placement: true, recognition: true },
+      { teamId: b.data.state.joined.id, placement: false, recognition: false }
+    ] });
+    const continued = await teacher('create', { songs: chosen, keepTeams: true });
+    assert.equal(continued.status, 201);
+    assert.equal(continued.data.game.room, room);
+    assert.equal(continued.data.game.roundNumber, 2);
+    assert.equal(continued.data.game.total, 4);
+    assert.equal(continued.data.game.phase, 'lobby');
+    assert.deepEqual(continued.data.game.teams.map(t => [t.id, t.points, t.tokens]), [
+      [a.data.state.joined.id, 0, 0], [b.data.state.joined.id, 0, 0]
+    ]);
+    assert.equal((await request('/api/state?room=' + room, null, a.data.teamToken)).data.joined.name, 'Schneeflocken');
+    assert.equal((await teacher('create', { songs: chosen, keepTeams: true })).status, 409);
+    await teacher('start', { room });
+    const newSong = lookup.get((await request('/api/host', null, secret)).data.game.spotifyUrl);
+    assert.equal((await request('/api/submit', { room, year: newSong.year, title: '', artist: '' }, a.data.teamToken)).status, 200);
   } finally { await stop(child); fs.rmSync(temp, { recursive: true, force: true }); }
 });
 

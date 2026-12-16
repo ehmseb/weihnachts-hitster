@@ -191,7 +191,7 @@ function locationAnswer(game) {
   return getSlotLabel(timeline, slot);
 }
 function hostReview(game) {
-  const key = game.room + ':' + game.index;
+  const key = game.room + ':' + game.roundNumber + ':' + game.index;
   if (awardRound !== key) {
     awardRound = key; awardDraft = {};
     for (const submission of game.submissions) awardDraft[submission.teamId] = { ...submission.suggestion };
@@ -244,15 +244,19 @@ function hostFinished(game) {
   const available = chosenSongs().filter(song => !songMarks(song).some(mark => used.has(mark))).length;
   const panel = h('section', 'panel');
   append(panel, h('div', 'winner', winners.length ? '10 Punkte erreicht!' : 'Der Songstapel ist leer.'),
-    h('p', 'muted', `Noch ${available} ungespielte Songs verfügbar. Die nächste Spielrunde erhält neue Teams, einen neuen Punktestand und eine neue Zeitleiste.`));
+    h('p', 'muted', `Noch ${available} ungespielte Songs verfügbar. Wähle, ob die Teams bleiben. Punkte, Musikkarten und Zeitleiste beginnen neu.`));
   const controls = h('div', 'buttons');
-  if (available) controls.append(button(`Spielrunde ${game.roundNumber + 1} eröffnen`, 'primary', () => {
-    if (confirm(`Neue Spielrunde mit ${available} ungespielten Songs eröffnen?`)) hostAction('create', { songs: chosenSongs() });
-  }));
-  else controls.append(button('Neue Serie mit allen Songs starten', 'soft', () => {
-    if (confirm('Alle Songs sind aufgebraucht. Neue Serie starten und bereits gespielte Songs wieder zulassen?'))
-      hostAction('create', { songs: chosenSongs(), resetPlayed: true });
-  }));
+  if (available) {
+    controls.append(button('Nächste Runde mit denselben Teams', 'primary', () =>
+      hostAction('create', { songs: chosenSongs(), keepTeams: true })));
+    controls.append(button('Nächste Runde mit neuen Teams', 'soft', () =>
+      hostAction('create', { songs: chosenSongs() })));
+  } else {
+    controls.append(button('Neue Serie mit denselben Teams', 'primary', () =>
+      hostAction('create', { songs: chosenSongs(), resetPlayed: true, keepTeams: true })));
+    controls.append(button('Neue Serie mit neuen Teams', 'soft', () =>
+      hostAction('create', { songs: chosenSongs(), resetPlayed: true })));
+  }
   controls.append(button('Letzte Aktion zurück', 'soft', () => hostAction('undo')));
   panel.append(controls, resetControls());
   app.append(panel, append(h('div', 'cols'), timeline(game), scoreboard(game)));
@@ -283,7 +287,7 @@ function teamJoin(game) {
   box.append(button('Dem Spiel beitreten →', 'primary', submit)); app.append(box);
 }
 function teamForm(game) {
-  const round = game.room + ':' + game.index;
+  const round = game.room + ':' + game.roundNumber + ':' + game.index;
   if (formRound !== round) { formRound = round; formDraft = { year: '', slot: '', title: '', artist: '', ...game.ownSubmission }; }
   const first = game.timeline.length === 0, box = h('section', 'panel center');
   append(box, heading(`Spielrunde ${game.roundNumber} · Song ${game.index + 1} · ${game.joined.name}`, first ? 'Welches Erscheinungsjahr?' : 'Wo liegt der neue Song?'));
@@ -323,7 +327,7 @@ function renderTeam() {
   if (!publicGame) return;
   if (!publicGame.joined) return teamJoin(publicGame);
   app.replaceChildren();
-  if (publicGame.phase === 'lobby') app.append(append(h('section', 'panel center'), heading('Team ' + publicGame.joined.name, 'Ihr seid dabei!'), h('p', 'muted', 'Wartet, bis die Lehrperson die erste Runde startet.')));
+  if (publicGame.phase === 'lobby') app.append(append(h('section', 'panel center'), heading('Team ' + publicGame.joined.name, 'Ihr seid dabei!'), h('p', 'muted', 'Wartet, bis die Lehrperson die Runde startet.')));
   if (publicGame.phase === 'playing') app.append(teamForm(publicGame));
   if (publicGame.phase === 'review') {
     const answer = publicGame.answer, box = h('section', 'panel center');

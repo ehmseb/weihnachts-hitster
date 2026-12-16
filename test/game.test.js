@@ -77,6 +77,10 @@ test('Beitritt, verdeckte Antworten, Wertung bis 10 Punkte, Rückgängig und Neu
     assert.equal(Object.hasOwn(withoutKey, 'spotifyUrl'), false);
 
     const lookup = new Map(chosen.map(song => [song.url, song]));
+    const answerEventsAbort = new AbortController();
+    const answerEvents = await fetch(base + '/api/events?room=' + room, { signal: answerEventsAbort.signal });
+    const answerReader = answerEvents.body.getReader();
+    await answerReader.read();
     let points = 0;
     for (let round = 0; round < 8; round++) {
       const host = (await request('/api/host', null, secret)).data.game;
@@ -89,6 +93,10 @@ test('Beitritt, verdeckte Antworten, Wertung bis 10 Punkte, Rückgängig und Neu
       }, a.data.teamToken);
       assert.equal(response.status, 200);
       assert.equal(response.data.ownSubmission.title, song.title);
+      if (round === 0) {
+        assert.match(new TextDecoder().decode((await answerReader.read()).value), /event: change/);
+        answerEventsAbort.abort();
+      }
       assert.equal((await request('/api/state?room=' + room, null, b.data.teamToken)).data.ownSubmission, null);
       if (round === 0) {
         const wrong = await request('/api/submit', { room, year: 1950, title: '', artist: '' }, b.data.teamToken);

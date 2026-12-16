@@ -8,7 +8,7 @@ if (hostMode && !hostId) { hostId = crypto.randomUUID(); localStorage.setItem('h
 let teamToken = room ? localStorage.getItem('hitster-team-' + room) || '' : '';
 let host = null, publicGame = null, source = null, songs = [];
 let formDraft = {}, formRound = '', awardDraft = {}, awardRound = '';
-let teamRefreshSequence = 0, joining = false;
+let teamRefreshSequence = 0, hostRefreshSequence = 0, joining = false, submitting = false;
 
 function h(tag, className, content) {
   const element = document.createElement(tag);
@@ -112,21 +112,27 @@ function resetControls() {
 async function refresh() {
   if (hostMode) {
     if (!adminKey) return;
-    try { host = (await api('/api/host', 'GET', null, adminKey)).game; renderHost(); }
-    catch (error) { if (/Schlüssel/.test(error.message)) { adminKey = ''; sessionStorage.removeItem('hitster-admin'); renderHost(); } else err(error); }
+    const requestedKey = adminKey, sequence = ++hostRefreshSequence;
+    try {
+      const result = await api('/api/host', 'GET', null, requestedKey);
+      if (sequence !== hostRefreshSequence || requestedKey !== adminKey) return;
+      host = result.game; renderHost();
+    } catch (error) {
+      if (sequence !== hostRefreshSequence || requestedKey !== adminKey) return;
+      if (/Schlüssel/.test(error.message)) { adminKey = ''; sessionStorage.removeItem('hitster-admin'); renderHost(); } else err(error);
+    }
   } else {
     if (joining) return;
     const requestedToken = teamToken, sequence = ++teamRefreshSequence;
     try {
       const state = await api('/api/state?room=' + encodeURIComponent(room), 'GET', null, requestedToken);
       if (joining || requestedToken !== teamToken || sequence !== teamRefreshSequence) return;
-      const focused = document.activeElement;
-      const editing = focused && app.contains(focused) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(focused.tagName);
       const sameScreen = publicGame && publicGame.room === state.room && publicGame.phase === state.phase &&
         publicGame.index === state.index && publicGame.joined?.id === state.joined?.id;
       publicGame = state;
       if (requestedToken && !state.joined) { teamToken = ''; localStorage.removeItem('hitster-team-' + room); }
-      if (!editing || !sameScreen) renderTeam();
+      // Bei Teambeitritt oder Phasenwechsel neu zeichnen, sonst das Formular samt Senden-Knopf stehen lassen.
+      if (!sameScreen) renderTeam();
     } catch (error) { if (!joining && requestedToken === teamToken && sequence === teamRefreshSequence) err(error); }
   }
 }
@@ -298,13 +304,16 @@ function teamForm(game) {
   title.oninput = () => { formDraft.title = title.value; }; artist.oninput = () => { formDraft.artist = artist.value; };
   append(box, label('Titel (freiwillig)', title), label('Interpret oder Interpretin (freiwillig)', artist));
   const submit = button(game.ownSubmission ? 'Antwort ändern' : 'Antwort abschicken →', 'primary', async () => {
+    if (submitting) return;
     try {
       if (first && !/^\d{4}$/.test(String(formDraft.year))) return err(Error('Bitte ein vierstelliges Jahr eingeben.'));
       if (!first && (formDraft.slot === '' || formDraft.slot === null)) return err(Error('Bitte eine Stelle auswählen.'));
+      submitting = true; submit.disabled = true; submit.textContent = 'Wird gespeichert …';
       publicGame = await api('/api/submit', 'POST', { room, year: first ? Number(formDraft.year) : null, slot: first ? null : Number(formDraft.slot), title: formDraft.title, artist: formDraft.artist }, teamToken);
       teamRefreshSequence++;
       renderTeam();
-    } catch (error) { err(error); }
+    } catch (error) { submit.disabled = false; submit.textContent = game.ownSubmission ? 'Antwort ändern' : 'Antwort abschicken →'; err(error); }
+    finally { submitting = false; }
   });
   append(box, game.ownSubmission ? h('p', 'success', 'Antwort gespeichert. Bis zur Auflösung kannst du sie noch ändern.') : h('p', 'hint', 'Titel und Interpret sind freiwillig; die Einordnung muss ausgefüllt sein.'), submit);
   return box;

@@ -20,7 +20,7 @@ test('Verspätete anonyme Aktualisierung löscht eine erfolgreiche Team-Anmeldun
   const joined = { ...anonymous, teams: [{ id: 'team-1', name: 'Rentier', points: 0, tokens: 0 }],
     joined: { id: 'team-1', name: 'Rentier' } };
   let currentState = joined;
-  let stateCalls = 0, finishOldRequest;
+  let stateCalls = 0, submitCalls = 0, finishOldRequest;
   const response = data => ({ ok: true, json: async () => data });
   const browser = {
     document: { createElement: tag => new Element(tag), getElementById: id =>
@@ -39,6 +39,12 @@ test('Verspätete anonyme Aktualisierung löscht eine erfolgreiche Team-Anmeldun
         return Promise.resolve(response(currentState));
       }
       if (url === '/api/join') return Promise.resolve(response({ teamToken: 'token-1', state: joined }));
+      if (url === '/api/submit') {
+        submitCalls++;
+        assert.equal(JSON.parse(options.body).year, 1984);
+        currentState = { ...currentState, ownSubmission: { year: 1984, slot: null, title: '', artist: '' } };
+        return Promise.resolve(response(currentState));
+      }
       throw Error('Unerwartete Anfrage: ' + url);
     }
   };
@@ -64,12 +70,19 @@ test('Verspätete anonyme Aktualisierung löscht eine erfolgreiche Team-Anmeldun
   currentState = { ...joined, phase: 'playing', index: 0, total: 12, ownSubmission: null };
   await vm.runInContext('refresh()', browser);
   const yearInput = elements(app).find(element => element.tag === 'input' && element.type === 'number');
-  yearInput.value = '1984';
+  yearInput.value = '1984'; yearInput.oninput();
   browser.document.activeElement = yearInput;
   currentState = { ...currentState, teams: [{ ...joined.teams[0], submitted: true }] };
   await vm.runInContext('refresh()', browser);
   assert.equal(app.contains(yearInput), true, 'Eingabefeld bleibt bei einer Teamaktualisierung erhalten');
   assert.equal(yearInput.value, '1984');
+  browser.document.activeElement = null; // Antippen von „Senden“ schliesst die Tastatur.
+  await vm.runInContext('refresh()', browser);
+  assert.equal(app.contains(yearInput), true, 'Auch beim Verlassen des Felds bleibt der Senden-Knopf erhalten');
+  const sendButton = elements(app).find(element => element.tag === 'button' && element.textContent.includes('abschicken'));
+  await sendButton.onclick();
+  assert.equal(submitCalls, 1);
+  assert.ok(elements(app).some(element => element.textContent.includes('Antwort gespeichert')));
   currentState = { ...currentState, phase: 'review', answer: { year: 1984, title: 'Test', artist: 'Test' } };
   await vm.runInContext('refresh()', browser);
   assert.equal(app.contains(yearInput), false, 'Beim Aufdecken wechselt die Ansicht weiterhin');

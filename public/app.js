@@ -9,7 +9,7 @@ let teamToken = room ? localStorage.getItem('hitster-team-' + room) || '' : '';
 let host = null, publicGame = null, source = null, songs = [];
 let formDraft = {}, formRound = '', awardDraft = {}, awardRound = '';
 let teamRefreshSequence = 0, hostRefreshSequence = 0, joining = false, submitting = false;
-let spotifyDevices = [], spotifyMessage = '', spotifyEditId = false, spotifyBusy = false;
+let spotifyDevices = [], spotifyMessage = '', spotifyEditId = false, spotifyBusy = false, spotifySettingsOpen = false;
 
 function h(tag, className, content) {
   const element = document.createElement(tag);
@@ -97,10 +97,13 @@ function editSong(index) {
 }
 function heading(kicker, title) { return append(h('div'), h('div', 'eyebrow', kicker), h('h1', null, title)); }
 function spotifyPanel(trackUrl = null) {
-  const panel = h('section', 'spotify-panel');
-  append(panel, h('h3', null, 'Spotify am Laptop'),
-    h('p', 'muted small', 'Die Spielseite zeigt den Titel nicht. Spotify vorher im Hintergrund öffnen und Systemmeldungen ausschalten.'));
-  if (spotifyMessage) panel.append(h('p', 'hint', spotifyMessage));
+  const playing = !!trackUrl;
+  const panel = h('section', playing ? 'spotify-panel spotify-playback' : 'spotify-panel');
+  if (!playing) {
+    append(panel, h('h3', null, 'Spotify am Laptop'),
+      h('p', 'muted small', 'Die Spielseite zeigt den Titel nicht. Spotify vorher im Hintergrund öffnen und Systemmeldungen ausschalten.'));
+    if (spotifyMessage) panel.append(h('p', 'hint', spotifyMessage));
+  }
   if (!SpotifyControl.clientId || spotifyEditId) {
     const id = field('text', 'Spotify-Client-ID', SpotifyControl.clientId);
     id.autocomplete = 'off'; id.maxLength = 32;
@@ -119,9 +122,34 @@ function spotifyPanel(trackUrl = null) {
   if (!SpotifyControl.connected) {
     panel.append(append(h('div', 'buttons'),
       button('Mit Spotify verbinden', 'primary', () => SpotifyControl.connect().catch(err)),
-      button('Client-ID ändern', 'soft', () => { spotifyEditId = true; renderHost(); })));
+      ...(!playing ? [button('Client-ID ändern', 'soft', () => { spotifyEditId = true; renderHost(); })] : [])));
     return panel;
   }
+  if (playing) {
+    panel.append(append(h('div', 'buttons'),
+      button('Song starten', 'primary', async () => {
+        if (spotifyBusy) return;
+        spotifyBusy = true;
+        try { await SpotifyControl.play(trackUrl); spotifyMessage = 'Wiedergabe gestartet.'; renderHost(); }
+        catch (error) { err(error); }
+        finally { spotifyBusy = false; }
+      }),
+      button('Song pausieren', 'soft', async () => {
+        try { await SpotifyControl.pause(); spotifyMessage = 'Wiedergabe pausiert.'; renderHost(); }
+        catch (error) { err(error); }
+      })));
+    const settings = h('details', 'spotify-settings');
+    settings.open = spotifySettingsOpen || !SpotifyControl.deviceId;
+    settings.ontoggle = () => { spotifySettingsOpen = settings.open; };
+    settings.append(h('summary', null, 'Wiedergabe-Einstellungen'));
+    panel.append(settings);
+    renderSpotifyDeviceSettings(settings);
+    return panel;
+  }
+  renderSpotifyDeviceSettings(panel);
+  return panel;
+}
+function renderSpotifyDeviceSettings(panel) {
   const device = h('select', 'input');
   const initial = h('option', null, SpotifyControl.deviceId ? 'Bisheriges Gerät (Geräte neu laden)' : 'Gerät auswählen');
   initial.value = SpotifyControl.deviceId && !spotifyDevices.some(item => item.id === SpotifyControl.deviceId) ? SpotifyControl.deviceId : '';
@@ -144,24 +172,10 @@ function spotifyPanel(trackUrl = null) {
       renderHost();
     } catch (error) { err(error); }
   }));
-  if (trackUrl) {
-    controls.append(button('Song auf Laptop starten', 'primary', async () => {
-      if (spotifyBusy) return;
-      spotifyBusy = true;
-      try { await SpotifyControl.play(trackUrl); spotifyMessage = 'Wiedergabe auf dem gewählten Gerät gestartet.'; renderHost(); }
-      catch (error) { err(error); }
-      finally { spotifyBusy = false; }
-    }));
-    controls.append(button('Song pausieren', 'soft', async () => {
-      try { await SpotifyControl.pause(); spotifyMessage = 'Wiedergabe pausiert.'; renderHost(); }
-      catch (error) { err(error); }
-    }));
-  }
   controls.append(button('Spotify trennen', 'soft', () => {
     SpotifyControl.disconnect(); spotifyDevices = []; spotifyMessage = ''; renderHost();
   }));
   panel.append(controls);
-  return panel;
 }
 async function hostAction(path, data = {}) {
   try { await api('/api/host/' + path, 'POST', { ...data, room: host?.room }, adminKey); await refresh(); }
@@ -290,7 +304,7 @@ function hostPlaying(game) {
   if (game.phase === 'playing') {
     const row = h('div', 'split'), frame = h('div', 'qr-frame'), canvas = h('canvas');
     canvas.setAttribute('aria-label', 'Spotify-QR-Code für die Lehrperson'); frame.append(canvas); qr(canvas, game.spotifyUrl);
-    const info = h('div'); append(info, h('div', 'eyebrow', 'Geheime Songkarte'), h('h2', null, 'Song starten'),
+    const info = h('div'); append(info, h('div', 'eyebrow', 'Geheime Songkarte'),
       spotifyPanel(game.spotifyUrl), h('p', 'muted small', 'Alternativ kannst du den QR-Code mit deinem Handy scannen.'),
       h('p', 'muted', game.timeline.length ? 'Die Teams wählen die Stelle zwischen den Jahreskarten.' : 'Erste Runde: Die Teams schätzen das genaue Erscheinungsjahr.'));
     const submitted = game.teams.filter(team => team.submitted).length;

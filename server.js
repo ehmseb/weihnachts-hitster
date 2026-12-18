@@ -154,13 +154,13 @@ function readBody(req) {
 }
 const staticFiles = {
   '/': ['index.html', 'text/html'], '/host': ['index.html', 'text/html'], '/join': ['index.html', 'text/html'],
-  '/app.js': ['app.js', 'text/javascript'], '/qr.js': ['qr.js', 'text/javascript'],
+  '/app.js': ['app.js', 'text/javascript'], '/qr.js': ['qr.js', 'text/javascript'], '/spotify.js': ['spotify.js', 'text/javascript'],
   '/style.css': ['style.css', 'text/css'], '/songs.json': ['songs.json', 'application/json']
 };
 async function handler(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://accounts.spotify.com https://api.spotify.com; frame-ancestors 'none'; base-uri 'none'");
   try {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });

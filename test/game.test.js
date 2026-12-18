@@ -53,6 +53,9 @@ test('Beitritt, verdeckte Antworten, Wertung bis 10 Punkte, Rückgängig und Neu
     assert.equal((await teacher('create', { songs: [chosen[0], { ...chosen[1], year: chosen[0].year }] })).status, 400);
     const created = await teacher('create', { songs: chosen });
     assert.equal(created.status, 201);
+    const spotifyScript = await fetch(base + '/spotify.js');
+    assert.equal(spotifyScript.status, 200);
+    assert.match(spotifyScript.headers.get('content-security-policy'), /https:\/\/api\.spotify\.com/);
     const room = created.data.game.room;
     assert.match(room, /^[A-F0-9]{10}$/);
     const eventsAbort = new AbortController();

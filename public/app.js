@@ -9,6 +9,7 @@ let teamToken = room ? localStorage.getItem('hitster-team-' + room) || '' : '';
 let host = null, publicGame = null, source = null, songs = [];
 let formDraft = {}, formRound = '', awardDraft = {}, awardRound = '';
 let teamRefreshSequence = 0, hostRefreshSequence = 0, joining = false, submitting = false;
+let spotifyDevices = [], spotifyMessage = '', spotifyEditId = false, spotifyBusy = false;
 
 function h(tag, className, content) {
   const element = document.createElement(tag);
@@ -95,6 +96,73 @@ function editSong(index) {
   localStorage.setItem('hitster-songs', JSON.stringify(songs)); renderHost();
 }
 function heading(kicker, title) { return append(h('div'), h('div', 'eyebrow', kicker), h('h1', null, title)); }
+function spotifyPanel(trackUrl = null) {
+  const panel = h('section', 'spotify-panel');
+  append(panel, h('h3', null, 'Spotify am Laptop'),
+    h('p', 'muted small', 'Die Spielseite zeigt den Titel nicht. Spotify vorher im Hintergrund öffnen und Systemmeldungen ausschalten.'));
+  if (spotifyMessage) panel.append(h('p', 'hint', spotifyMessage));
+  if (!SpotifyControl.clientId || spotifyEditId) {
+    const id = field('text', 'Spotify-Client-ID', SpotifyControl.clientId);
+    id.autocomplete = 'off'; id.maxLength = 32;
+    panel.append(label('Client-ID deiner Spotify Developer App', id));
+    panel.append(button('Client-ID speichern', 'soft', () => {
+      try { SpotifyControl.setClientId(id.value); spotifyEditId = false; spotifyMessage = 'Client-ID gespeichert. Jetzt mit Spotify verbinden.'; renderHost(); }
+      catch (error) { err(error); }
+    }));
+    panel.append(h('p', 'hint', 'Als Redirect URI in der Spotify Developer App genau diese Adresse eintragen:'));
+    panel.append(h('div', 'spotify-uri', SpotifyControl.redirectUri));
+    const link = h('a', null, 'Spotify Developer Dashboard öffnen');
+    link.href = 'https://developer.spotify.com/dashboard'; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    panel.append(append(h('p', 'hint'), link));
+    return panel;
+  }
+  if (!SpotifyControl.connected) {
+    panel.append(append(h('div', 'buttons'),
+      button('Mit Spotify verbinden', 'primary', () => SpotifyControl.connect().catch(err)),
+      button('Client-ID ändern', 'soft', () => { spotifyEditId = true; renderHost(); })));
+    return panel;
+  }
+  const device = h('select', 'input');
+  const initial = h('option', null, SpotifyControl.deviceId ? 'Bisheriges Gerät (Geräte neu laden)' : 'Gerät auswählen');
+  initial.value = SpotifyControl.deviceId && !spotifyDevices.some(item => item.id === SpotifyControl.deviceId) ? SpotifyControl.deviceId : '';
+  device.append(initial);
+  for (const item of spotifyDevices) {
+    const option = h('option', null, `${item.name} · ${item.type}${item.is_active ? ' · aktiv' : ''}`);
+    option.value = item.id; device.append(option);
+  }
+  device.value = SpotifyControl.deviceId || '';
+  device.onchange = () => { SpotifyControl.setDeviceId(device.value); spotifyMessage = device.value ? 'Wiedergabegerät ausgewählt.' : ''; };
+  panel.append(label('Wiedergabegerät', device));
+  const controls = h('div', 'buttons');
+  controls.append(button('Geräte laden', 'soft', async () => {
+    try {
+      spotifyDevices = await SpotifyControl.devices();
+      if (!spotifyDevices.some(item => item.id === SpotifyControl.deviceId)) SpotifyControl.setDeviceId('');
+      const computers = spotifyDevices.filter(item => item.type.toLowerCase() === 'computer');
+      if (!SpotifyControl.deviceId && computers.length === 1) SpotifyControl.setDeviceId(computers[0].id);
+      spotifyMessage = spotifyDevices.length ? 'Wähle den Laptop als Wiedergabegerät.' : 'Kein Gerät gefunden. Öffne Spotify auf dem Laptop und starte kurz einen Song.';
+      renderHost();
+    } catch (error) { err(error); }
+  }));
+  if (trackUrl) {
+    controls.append(button('Song auf Laptop starten', 'primary', async () => {
+      if (spotifyBusy) return;
+      spotifyBusy = true;
+      try { await SpotifyControl.play(trackUrl); spotifyMessage = 'Wiedergabe auf dem gewählten Gerät gestartet.'; renderHost(); }
+      catch (error) { err(error); }
+      finally { spotifyBusy = false; }
+    }));
+    controls.append(button('Song pausieren', 'soft', async () => {
+      try { await SpotifyControl.pause(); spotifyMessage = 'Wiedergabe pausiert.'; renderHost(); }
+      catch (error) { err(error); }
+    }));
+  }
+  controls.append(button('Spotify trennen', 'soft', () => {
+    SpotifyControl.disconnect(); spotifyDevices = []; spotifyMessage = ''; renderHost();
+  }));
+  panel.append(controls);
+  return panel;
+}
 async function hostAction(path, data = {}) {
   try { await api('/api/host/' + path, 'POST', { ...data, room: host?.room }, adminKey); await refresh(); }
   catch (error) { err(error); }
@@ -116,7 +184,8 @@ async function refresh() {
     try {
       const result = await api('/api/host', 'GET', null, requestedKey);
       if (sequence !== hostRefreshSequence || requestedKey !== adminKey) return;
-      host = result.game; renderHost();
+      const editing = !host && !result.game && app.contains(document.activeElement) && document.activeElement?.tagName === 'INPUT';
+      host = result.game; if (!editing) renderHost();
     } catch (error) {
       if (sequence !== hostRefreshSequence || requestedKey !== adminKey) return;
       if (/Schlüssel/.test(error.message)) { adminKey = ''; sessionStorage.removeItem('hitster-admin'); renderHost(); } else err(error);
@@ -160,7 +229,7 @@ function hostSetup() {
     const chosen = songs.filter(song => song.enabled !== false);
     if (!chosen.length) return err(Error('Bitte mindestens einen Song auswählen.'));
     await hostAction('create', { songs: chosenSongs() });
-  })); append(grid, listPanel, side); app.append(grid);
+  }), spotifyPanel()); append(grid, listPanel, side); app.append(grid);
 }
 function hostLobby(game) {
   app.replaceChildren(); app.append(heading(`Spielrunde ${game.roundNumber} · Beitritt · ${game.room}`, 'Teams anmelden'));
@@ -175,7 +244,7 @@ function hostLobby(game) {
     remove.onclick = () => { if (confirm(`${team.name} aus der Lobby entfernen?`)) hostAction('remove', { teamId: team.id }); };
     chip.append(remove); names.append(chip);
   }
-  side.append(names, append(h('div', 'buttons'), button('Spiel starten →', 'primary', () => hostAction('start'))), resetControls());
+  side.append(names, append(h('div', 'buttons'), button('Spiel starten →', 'primary', () => hostAction('start'))), spotifyPanel(), resetControls());
   append(grid, join, side); app.append(grid);
 }
 function getSlotLabel(timeline, slot) {
@@ -221,7 +290,9 @@ function hostPlaying(game) {
   if (game.phase === 'playing') {
     const row = h('div', 'split'), frame = h('div', 'qr-frame'), canvas = h('canvas');
     canvas.setAttribute('aria-label', 'Spotify-QR-Code für die Lehrperson'); frame.append(canvas); qr(canvas, game.spotifyUrl);
-    const info = h('div'); append(info, h('div', 'eyebrow', 'Geheime Songkarte'), h('h2', null, 'Scanne den Song'), h('p', null, 'Nur du scannst den QR-Code. Starte den Song auf deinem Spotify-Handy; der Titel kann dort sichtbar werden.'), h('p', 'muted', game.timeline.length ? 'Die Teams wählen die Stelle zwischen den Jahreskarten.' : 'Erste Runde: Die Teams schätzen das genaue Erscheinungsjahr.'));
+    const info = h('div'); append(info, h('div', 'eyebrow', 'Geheime Songkarte'), h('h2', null, 'Song starten'),
+      spotifyPanel(game.spotifyUrl), h('p', 'muted small', 'Alternativ kannst du den QR-Code mit deinem Handy scannen.'),
+      h('p', 'muted', game.timeline.length ? 'Die Teams wählen die Stelle zwischen den Jahreskarten.' : 'Erste Runde: Die Teams schätzen das genaue Erscheinungsjahr.'));
     const submitted = game.teams.filter(team => team.submitted).length;
     append(info, h('p', 'success', `${submitted} von ${game.teams.length} Teams haben abgegeben.`), append(h('div', 'buttons'), button('Antwort aufdecken', 'primary', () => hostAction('reveal'))));
     append(row, frame, info); stage.append(row);
@@ -343,6 +414,8 @@ function renderTeam() {
 document.getElementById('fullscreen').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
 async function init() {
   if (hostMode) {
+    try { if (await SpotifyControl.handleCallback()) spotifyMessage = 'Spotify verbunden. Wähle jetzt den Laptop als Gerät.'; }
+    catch (error) { spotifyMessage = error.message; }
     const presets = await (await fetch('/songs.json')).json();
     try {
       const saved = JSON.parse(localStorage.getItem('hitster-songs') || 'null');
